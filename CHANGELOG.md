@@ -15,7 +15,8 @@ Deployed with `python3 build.py --deploy`. Workflow IDs unchanged: SB · Error `
 - SB · Scheduler, **temporary**: `Run evening review now (temporary)` (Manual Trigger) → `Mark manual` (Set `manual=true`) → Prepare. It sends the evening review + habits without touching `sent_log`, so 21:00 still goes out. The Test API does the same with `{"sched": true, "manual": true}`. To remove it, delete the two nodes and the 2 `sched_conn` lines in `build.py`, then deploy.
 
 ### Changed
-- **All bot text is English** and lives in **`src/01_strings.js`** (`STR`). That covers messages, buttons, notes, errors, `/help`, and the text the bot writes into Notion pages. Changing language = edit that one file. Not translated: Notion values, the Gemini prompts (`prompts/*.md`, plus the context text sent to Gemini), and the French example inputs in `/help`.
+- **All bot text is English** and lives in **`src/01_strings.js`** (`STR`). That covers messages, buttons, notes, errors, `/help`, and the text the bot writes into Notion pages. Changing language = edit that one file. Not translated: Notion values and the French example inputs in `/help`.
+- Gemini now writes what it *says* in English: chat replies, ❓ clarify questions, task priority reasons, 🔍 idea expansions (`prompts/chat.md`, `router.md`, `task.md`, `src/10_llm.js`). What it *saves* keeps your language (task names, notes, ideas, chat proposals, search keywords). Eval after the change: router 18/18, task 13/13.
 - Dates `Mon 16/11` (24h, Europe/Paris), amounts `4.00 €`, `/month` month names in English.
 
 ### Fixed

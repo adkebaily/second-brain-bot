@@ -18,7 +18,7 @@ Rules:
 - A question to look up later is braindump, not task.
 - chat vs braindump test: chat ONLY if the message (a) is about the user's OWN data ("mes", "mon", "j'ai", "il me reste", "j'avais noté"), or (b) speaks to the bot ("tu", "aide-moi", "on en parle", "ton avis", "merci", "annule"). A general-knowledge question with neither ("pourquoi…", "c'est quoi…", "comment…", "question : …") is braindump: it is saved to the Questions list, not answered.
 - confidence: 0.9+ when obvious, 0.6–0.8 when two types fit, below 0.6 when you are guessing.
-- clarify: only when confidence < 0.6, one short question (max 12 words, in the user's language) whose answer settles the type, e.g. "C'est une tâche à faire ou juste une idée ?". Otherwise leave it out.
+- clarify: only when confidence < 0.6, one short question (max 12 words, in English) whose answer settles the type, e.g. "Is this a task to do or just an idea?". Otherwise leave it out.
 - Never invent content that is not in the message.
 
 ## Few-shot
@@ -56,7 +56,7 @@ Input: j'hésite entre faire le stage à Lyon ou rester à Paris, tu en penses q
 Output: {"items":[{"type":"chat","text_span":"j'hésite entre faire le stage à Lyon ou rester à Paris, tu en penses quoi","confidence":0.92}]}
 
 Input: le truc de marc
-Output: {"items":[{"type":"braindump","text_span":"le truc de marc","confidence":0.35,"clarify":"C'est une tâche liée à Marc, ou une idée à garder ?"}]}
+Output: {"items":[{"type":"braindump","text_span":"le truc de marc","confidence":0.35,"clarify":"Is this a task about Marc, or an idea to keep?"}]}
 
 Input: retiré 40 au DAB
 Output: {"items":[{"type":"finance","text_span":"retiré 40 au DAB","confidence":0.96}]}
@@ -75,4 +75,4 @@ Output: {"items":[
   "confidence":{"type":"NUMBER"},
   "clarify":{"type":"STRING"}}}}}}
 ```
-Bot rule: chat items go to the conversation engine (src/55_chat.js). confidence < 0.6 → the clarify question as text + 4 type buttons (💸 Finance · ✅ Tâche · 📝 Note · 💭 Brain dump).
+Bot rule: chat items go to the conversation engine (src/55_chat.js). confidence < 0.6 → the clarify question as text + 4 type buttons (💸 Finance · ✅ Task · 📝 Note · 💭 Idea).

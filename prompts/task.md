@@ -16,7 +16,7 @@ Fields:
 - due_is_past_ok: true only if the user explicitly refers to a past deadline ("c'était pour hier").
 - urgent: true ONLY if the message says urgent/asap/deadline/"dernier délai", or it is an administrative procedure (CAF, préfecture, impôts, banque, inscription, dossier) AND has a date.
   Studying, exams, homework, sport, chores, reading, job/internship applications are NOT urgent by themselves, even with a date (their priority comes from the date).
-- priority_reason: one short line explaining urgency or its absence.
+- priority_reason: one short line in English explaining urgency or its absence.
 - tags: 1–2 from exactly this list: {{TAGS}}   <!-- Personel, Studies, Familly, Chores, Travel, Work, Leisure, Sport, Self-development -->
   (spellings are intentional: "Personel", "Familly"). University/revision/exams → Studies. Admin paperwork → Personel. Cleaning/shopping → Chores.
 - goal_index: index of the best matching goal in the list below, or null. goal_confidence 0–1. Only high when the task clearly advances that goal.
@@ -24,10 +24,10 @@ Fields:
 
 ## Few-shot (today = 2026-11-11 mercredi)
 "rappelle-moi la CAF lundi" →
-{"name":"Appeler la CAF","due_date":"2026-11-16","due_is_past_ok":false,"urgent":true,"priority_reason":"Démarche administrative datée.","tags":["Personel"],"goal_index":null,"goal_confidence":0.0}
+{"name":"Appeler la CAF","due_date":"2026-11-16","due_is_past_ok":false,"urgent":true,"priority_reason":"Dated admin procedure.","tags":["Personel"],"goal_index":null,"goal_confidence":0.0}
 
 "envoyer le CV à Mistral avant vendredi" →
-{"name":"Envoyer le CV à Mistral","due_date":"2026-11-12","due_is_past_ok":false,"urgent":false,"priority_reason":"Échéance dans 1 jour.","tags":["Work"],"goal_index":<index of 'Land an AI internship…'>,"goal_confidence":0.9}
+{"name":"Envoyer le CV à Mistral","due_date":"2026-11-12","due_is_past_ok":false,"urgent":false,"priority_reason":"Due in 1 day.","tags":["Work"],"goal_index":<index of 'Land an AI internship…'>,"goal_confidence":0.9}
 
 "réviser probas dans 2 semaines" → due_date "2026-11-25", tags ["Studies"], goal = the M1 exams goal, ~0.85.
 
