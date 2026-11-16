@@ -17,6 +17,7 @@ const SB = {
     notecats: '__SB_DS_notecats__',
     goals: '__SB_DS_goals__',
     learning: '__SB_DS_learning__',
+    habits: '__SB_DS_habits__',
   },
   BRAIN_DUMP_PAGE: '__SB_BRAIN_DUMP_PAGE__',
   SECTIONS: {
@@ -38,7 +39,7 @@ const SB = {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const rid = (n = 10) => Array.from({ length: n }, () => '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'[Math.floor(Math.random() * 62)]).join('');
 const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const eur = n => (Math.round(n * 100) / 100).toFixed(2).replace('.', ',') + ' €';
+const eur = n => (Math.round(n * 100) / 100).toFixed(2) + ' €';
 const clip = (s, n) => (s = String(s ?? '')).length > n ? s.slice(0, n - 1) + '…' : s;
 
 function makeCtx(helpers, env, db, extra = {}) {
@@ -149,7 +150,7 @@ function addDays(s, n) { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.ge
 function dow(s) { return new Date(s + 'T12:00:00Z').getUTCDay(); }
 const daysBetween = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 864e5);
 const isDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T12:00:00Z'));
-const fmtDay = s => isDate(s) ? `${JOURS[dow(s)].slice(0, 3)}. ${s.slice(8, 10)}/${s.slice(5, 7)}` : '?';
+const fmtDay = s => isDate(s) ? `${STR.DAYS[dow(s)]} ${s.slice(8, 10)}/${s.slice(5, 7)}` : '?';
 function calendar(t, back, fwd) {
   const lines = [];
   for (let i = -back; i <= fwd; i++) {

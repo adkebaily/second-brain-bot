@@ -21,23 +21,23 @@ async function morningBrief(ctx) {
   const t = today(ctx), y = addDays(t, -1);
   const L = await lists(ctx, true);
   const [tasks, bd] = await Promise.all([openTasks(ctx, t), allBrainDump(ctx)]);
-  const lines = ['☀️ <b>BONJOUR !</b>', `<i>${fmtDay(t)}</i>`, ''];
-  lines.push(tasks.length ? `📋 <b>Aujourd'hui</b>  ·  ${tasks.length} tâche${tasks.length > 1 ? 's' : ''}` : '🎉 <b>Aucune tâche aujourd\'hui ni en retard</b>', ...tasks.slice(0, 25).map(x => taskLine(ctx, x)));
+  const lines = [STR.morningTitle, `<i>${fmtDay(t)}</i>`, ''];
+  lines.push(tasks.length ? STR.morningTasks(tasks.length) : STR.morningNoTasks, ...tasks.slice(0, 25).map(x => taskLine(ctx, x)));
   const hot = L.categories.filter(c => c.budget > 0 && c.spent / c.budget >= 0.8);
-  if (hot.length) lines.push('', '━━━━━━━━━━━━', '📊 <b>Budgets à surveiller</b>', ...hot.map(c => budgetLine(c.name, c.spent, c.budget)));
+  if (hot.length) lines.push('', '━━━━━━━━━━━━', STR.budgetsWatch, ...hot.map(c => budgetLine(c.name, c.spent, c.budget)));
   const yd = bd.filter(x => parisDay(x.created) === y);
-  if (yd.length) lines.push('', '━━━━━━━━━━━━', `💭 <b>Idées d'hier</b>  ·  ${yd.length}`, ...yd.map(x => `${SB.SECTIONS[x.section].split(' ')[0]} <a href="${esc(x.url)}">${esc(clip(x.text, 80))}</a>`));
+  if (yd.length) lines.push('', '━━━━━━━━━━━━', STR.ideasYesterday(yd.length), ...yd.map(x => `${SB.SECTIONS[x.section].split(' ')[0]} <a href="${esc(x.url)}">${esc(clip(x.text, 80))}</a>`));
   const waiting = (ctx.db.open || []).filter(r => r.status === 'open' && r.payload.items.some(i => i.type === 'finance' && i.state === 'pending'));
-  if (waiting.length) lines.push('', '━━━━━━━━━━━━', `🧾 <b>À confirmer</b>  ·  ${waiting.length} message${waiting.length > 1 ? 's' : ''}`,
+  if (waiting.length) lines.push('', '━━━━━━━━━━━━', STR.toConfirm(waiting.length),
     ...waiting.map(r => `• ${r.payload.items.filter(i => i.state === 'pending').map(i => `${esc(i.data.title)} <b>${eur(i.data.amount)}</b>`).join(', ')}`));
   return tgSend(ctx, lines.join('\n'), taskKb(ctx, tasks, false));
 }
 
 async function eveningBrief(ctx) {
   const tasks = await openTasks(ctx, today(ctx));
-  if (!tasks.length) return tgSend(ctx, '🌙 <b>BONNE SOIRÉE !</b>\n<i>Plus rien d\'ouvert pour aujourd\'hui.</i>');
-  return tgSend(ctx, ['🌙 <b>BILAN DU SOIR</b>', '<i>Qu\'as-tu terminé aujourd\'hui ?</i>', '', '✅ fait  ·  ➡️ demain  ·  📅 autre date  ·  = garder', '<i>Rien ne change sans ton choix.</i>', '',
-    ...tasks.slice(0, 12).map(x => taskLine(ctx, x)), ...(tasks.length > 12 ? [`… +${tasks.length - 12} (voir /today)`] : [])].join('\n'), taskKb(ctx, tasks, true));
+  if (!tasks.length) return tgSend(ctx, STR.eveningNone);
+  return tgSend(ctx, [STR.eveningTitle, STR.eveningSub, '', STR.eveningLegend, STR.nothingChanges, '',
+    ...tasks.slice(0, 12).map(x => taskLine(ctx, x)), ...(tasks.length > 12 ? [STR.seeToday(tasks.length - 12)] : [])].join('\n'), taskKb(ctx, tasks, true));
 }
 
 async function weeklyBrief(ctx) {
@@ -59,16 +59,16 @@ async function weeklyBrief(ctx) {
   for (const p of exp) { const id = p.properties.Category?.relation?.[0]?.id || 'none'; byCat[id] = (byCat[id] || 0) + (p.properties.Amount?.number || 0); }
   const top = Object.entries(byCat).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([id, v]) => {
     const c = L.categories.find(x => x.id === id);
-    const month = c?.budget ? `\n<code>${bar((c.spent / c.budget) * 100)}</code> mois ${Math.round((c.spent / c.budget) * 100)} %` : '';
-    return `• ${esc(c?.name || 'Sans catégorie')}  <b>${eur(v)}</b>${month}`;
+    const month = c?.budget ? `\n<code>${bar((c.spent / c.budget) * 100)}</code> ${STR.wMonth(Math.round((c.spent / c.budget) * 100))}` : '';
+    return `• ${esc(c?.name || STR.wNoCat)}  <b>${eur(v)}</b>${month}`;
   });
   const bdWeek = bd.filter(x => parisDay(x.created) >= wk);
-  return tgSend(ctx, ['🗓 <b>BILAN DE LA SEMAINE</b>', `<i>${fmtDay(wk)} → ${fmtDay(t)}</i>`, '',
-    '💶 <b>Argent</b>', `🟢 Entrées    <b>${eur(inn)}</b>`, `🔴 Sorties    <b>${eur(out)}</b>`, `${inn - out >= 0 ? '📈' : '📉'} Net          <b>${eur(inn - out)}</b>`,
-    ...(top.length ? ['', '🏷 <b>Top catégories</b>', ...top] : []), '', '━━━━━━━━━━━━',
-    `☑️ Tâches     <b>${tDone.length}</b> terminées · ${tCreated.length} créées`,
-    `💭 Idées       <b>${bdWeek.length}</b>`,
-    `📝 Notes      <b>${notes.length}</b>`].join('\n'));
+  return tgSend(ctx, [STR.weekTitle, `<i>${fmtDay(wk)} → ${fmtDay(t)}</i>`, '',
+    STR.wMoney, `${STR.wIn}<b>${eur(inn)}</b>`, `${STR.wOut}<b>${eur(out)}</b>`, `${inn - out >= 0 ? '📈' : '📉'} ${STR.wNet}<b>${eur(inn - out)}</b>`,
+    ...(top.length ? ['', STR.wTop, ...top] : []), '', '━━━━━━━━━━━━',
+    STR.wTasks(tDone.length, tCreated.length),
+    STR.wIdeas(bdWeek.length),
+    STR.wNotes(notes.length)].join('\n'));
 }
 
 async function maintain(ctx, row) {
@@ -80,12 +80,12 @@ async function maintain(ctx, row) {
       ctx.stage = 'expire batch';
       for (const i of finPending) { i.state = 'cancelled'; flag(ctx, b, { item_idx: i.idx, was_cancelled: true }); }
       if (!b.payload.items.some(i => i.state === 'saved')) b.status = 'expired';
-      b.payload.note = '⌛ Finance non confirmée en 48 h : annulée.';
+      b.payload.note = STR.expired48;
       return renderOut(ctx, b, await lists(ctx));
     }
     if (ageH >= 12 && !b.reminded_at) {
       ctx.stage = 'remind batch';
-      await tgSend(ctx, `⏰ <b>Toujours en attente de ✅</b>\n<i>Annulé automatiquement dans ${Math.round(48 - ageH)} h.</i>`, null, { reply_parameters: { message_id: b.telegram_message_id, allow_sending_without_reply: true } });
+      await tgSend(ctx, STR.stillWaiting(Math.round(48 - ageH)), null, { reply_parameters: { message_id: b.telegram_message_id, allow_sending_without_reply: true } });
       b.reminded_at = new Date().toISOString();
       track(ctx, b);
     }
@@ -97,23 +97,31 @@ async function maintain(ctx, row) {
     b.attempts++;
     for (const i of b.payload.items.filter(x => x.state === 'failed')) await saveSafely(ctx, L, b, i);
     if (b.payload.items.some(i => i.state === 'failed')) return track(ctx, b); // still down: try again next run
-    b.payload.note = `✅ Notion est revenu : enregistré après ${b.attempts} essai${b.attempts > 1 ? 's' : ''}.`;
+    b.payload.note = STR.notionBack(b.attempts);
     return renderOut(ctx, b, L);
   }
 }
 
-async function schedEngine(ctx) {
-  const errors = [];
-  for (const c of ctx.db.claims || []) {
+// manual = fired by hand (temporary Manual Trigger / Test API): evening review only, sent_log untouched,
+// so the real 21:00 run still goes out.
+async function schedEngine(ctx, manual = false) {
+  const errors = [], fail = e => errors.push(`[${ctx.stage}] ${redact(ctx, e.message)}`);
+  ctx.sent = [];
+  for (const c of manual ? [{ kind: 'evening' }] : ctx.db.claims || []) {
     try {
       ctx.stage = c.kind + ' brief';
       const msg = await { morning: morningBrief, evening: eveningBrief, weekly: weeklyBrief }[c.kind](ctx);
-      ctx.ops.push({ op: 'sent_msg', kind: c.kind, for_date: c.for_date, message_id: msg.message_id });
+      ctx.sent.push(msg);
+      if (!manual) ctx.ops.push({ op: 'sent_msg', kind: c.kind, for_date: c.for_date, message_id: msg.message_id });
     } catch (e) {
-      ctx.ops.push({ op: 'sent_unclaim', kind: c.kind, for_date: c.for_date }); // retried at the next run
-      errors.push(`[${ctx.stage}] ${redact(ctx, e.message)}`);
+      if (!manual) ctx.ops.push({ op: 'sent_unclaim', kind: c.kind, for_date: c.for_date }); // retried at the next run
+      fail(e);
+      continue;
     }
+    // own try: a habits failure is reported but must not unclaim (and so resend) the task review
+    if (c.kind === 'evening') try { ctx.stage = 'habits check-in'; ctx.sent.push(await habitsBrief(ctx)); } catch (e) { fail(e); }
   }
+  if (manual) return errors;
   for (const row of ctx.db.open || []) {
     try { await maintain(ctx, row); } catch (e) { errors.push(`[${ctx.stage} ${row.id}] ${redact(ctx, e.message)}`); }
   }

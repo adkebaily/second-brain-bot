@@ -43,7 +43,7 @@ function postFinance(ctx, L, out, src) {
   const txns = out.transactions || [];
   const items = txns.map(t => {
     const d = {
-      kind: t.kind, title: clip(t.title || t.merchant || 'Dépense', 80), amount: Math.round((+t.amount || 0) * 100) / 100,
+      kind: t.kind, title: clip(t.title || t.merchant || STR.defExpense, 80), amount: Math.round((+t.amount || 0) * 100) / 100,
       currency: (t.currency || 'EUR').toUpperCase(), date: isDate(t.date) ? t.date : src.messageDate, merchant: t.merchant || null,
       lines: (t.items || []).map(x => ({ name: x.name, price: +x.price || 0 })), rationale: t.rationale || '',
       category: null, category_new: null, income_source: null, account: null, from_account: null, to_account: null,
@@ -73,7 +73,7 @@ function postFinance(ctx, L, out, src) {
     const sum = items.reduce((s, i) => s + i.data.amount, 0);
     if (Math.abs(sum - out.receipt_total) > 0.05) {
       for (const i of items) { i.confidence = Math.min(i.confidence, 0.5); i.uncertain = [...new Set([...i.uncertain, 'amount'])]; }
-      items[0].warnings.push(`Total des lignes ${eur(sum)} ≠ total du ticket ${eur(out.receipt_total)}`);
+      items[0].warnings.push(STR.receiptMismatch(eur(sum), eur(out.receipt_total)));
     }
   }
   return items;
@@ -82,15 +82,15 @@ function postFinance(ctx, L, out, src) {
 // Blocking errors (no ✅ button until fixed) and warnings, per finance line.
 function validateFinance(ctx, it) {
   const d = it.data, t = today(ctx), errors = [], warnings = [];
-  if (!(d.amount > 0)) errors.push('montant invalide');
-  if (!isDate(d.date)) errors.push('date invalide');
+  if (!(d.amount > 0)) errors.push(STR.badAmount);
+  if (!isDate(d.date)) errors.push(STR.badDate);
   else {
-    if (daysBetween(t, d.date) > 1) errors.push('date dans le futur');
-    if (daysBetween(d.date, t) > 365) errors.push('date de plus d\'un an');
+    if (daysBetween(t, d.date) > 1) errors.push(STR.futureDate);
+    if (daysBetween(d.date, t) > 365) errors.push(STR.oldDate);
   }
-  if (d.currency !== 'EUR') warnings.push(`devise ${d.currency} : montant non converti`);
-  if (d.kind === 'expense' && !d.category && !d.category_new) errors.push('catégorie manquante');
-  if (d.kind === 'transfer' && d.from_account && d.to_account && d.from_account.id === d.to_account.id) errors.push('virement vers le même compte');
+  if (d.currency !== 'EUR') warnings.push(STR.currency(d.currency));
+  if (d.kind === 'expense' && !d.category && !d.category_new) errors.push(STR.noCategory);
+  if (d.kind === 'transfer' && d.from_account && d.to_account && d.from_account.id === d.to_account.id) errors.push(STR.sameAccount);
   return { errors, warnings };
 }
 const needsAccount = d => (d.kind === 'transfer' ? (!d.from_account ? 'from_account' : !d.to_account ? 'to_account' : null) : (!d.account ? 'account' : null));
@@ -109,11 +109,11 @@ function priorityFor(t, due, urgent) {
 function postTask(ctx, L, out) {
   const t = today(ctx), warnings = [];
   let due = isDate(out.due_date) ? out.due_date : null;
-  if (due && due < t && !out.due_is_past_ok) { warnings.push(`date passée (${fmtDay(due)}) ignorée`); due = null; }
+  if (due && due < t && !out.due_is_past_ok) { warnings.push(STR.pastDate(fmtDay(due))); due = null; }
   const g = Number.isInteger(out.goal_index) ? L.goals[out.goal_index] : null;
   const conf = +out.goal_confidence || 0;
   const d = {
-    name: clip(out.name || 'Tâche', 100), due_date: due, urgent: !!out.urgent,
+    name: clip(out.name || STR.defTask, 100), due_date: due, urgent: !!out.urgent,
     priority: priorityFor(t, due, out.urgent), priority_reason: out.priority_reason || '',
     tags: [...new Set((out.tags || []).filter(x => SB.TAGS.includes(x)))].slice(0, 2),
     goal: g && conf >= 0.7 ? { id: g.id, title: g.title } : null,
@@ -179,21 +179,21 @@ async function dupWarning(ctx, it) {
         { property: 'Date', date: { on_or_after: addDays(d.date, -3) } }, { property: 'Date', date: { on_or_before: addDays(d.date, 3) } },
         { property: 'Amount', number: { equals: d.amount } }] } }, 50);
       const hit = rows.find(p => sim(pTitle(p), d.title) >= 0.5 || p.properties.Date?.date?.start === d.date);
-      return hit ? `doublon possible : « ${pTitle(hit)} » ${eur(d.amount)} le ${fmtDay(hit.properties.Date?.date?.start)}` : null;
+      return hit ? STR.dupFinance(pTitle(hit), eur(d.amount), fmtDay(hit.properties.Date?.date?.start)) : null;
     }
     if (it.type === 'task') {
       const rows = await nQuery(ctx, SB.DS.todo, { filter: { property: 'Status', status: { does_not_equal: 'Done' } }, sorts: [{ timestamp: 'created_time', direction: 'descending' }] }, 200);
       const hit = rows.find(p => sim(pTitle(p), d.name) >= 0.6);
-      return hit ? `tâche similaire déjà ouverte : « ${pTitle(hit)} »` : null;
+      return hit ? STR.dupTask(pTitle(hit)) : null;
     }
     if (it.type === 'note') {
       const rows = await nQuery(ctx, SB.DS.notes, { filter: { timestamp: 'created_time', created_time: { on_or_after: addDays(today(ctx), -60) } } }, 200);
       const hit = rows.find(p => sim(pTitle(p), d.name) >= 0.6);
-      return hit ? `note similaire : « ${pTitle(hit)} »` : null;
+      return hit ? STR.dupNote(pTitle(hit)) : null;
     }
     if (it.type === 'braindump') {
       const hit = (await bdItems(ctx, d.section)).find(b => sim(b.text, d.line) >= 0.6);
-      return hit ? `déjà dans ${SB.SECTIONS[d.section]} : « ${clip(hit.text, 60)} »` : null;
+      return hit ? STR.dupBd(SB.SECTIONS[d.section], clip(hit.text, 60)) : null;
     }
   } catch (e) { return null; }
   return null;

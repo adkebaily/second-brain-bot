@@ -5,3 +5,4 @@ tests/.created_batches
 tests/receipts/*
 !tests/receipts/.gitkeep
 __pycache__/
+backups/

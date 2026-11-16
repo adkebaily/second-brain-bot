@@ -106,22 +106,22 @@ async function onContent(ctx, m, chat = null) {
     src.mime = m.photo ? 'image/jpeg' : m.document.mime_type;
     src.input_type = src.mime === 'application/pdf' ? 'pdf' : 'photo';
     src.file_id = f.file_id;
-    if ((f.file_size || 0) > 19.5e6) { await tgEdit(ctx, ph.message_id, '📎 Fichier trop gros (max 20 Mo).'); ctx.batch = null; return; }
+    if ((f.file_size || 0) > 19.5e6) { await tgEdit(ctx, ph.message_id, STR.tooBig); ctx.batch = null; return; }
     file = { mime: src.mime, b64: await tgFile(ctx, f.file_id) };
     const { out } = await llm(ctx, { kind: 'classify_image', system: HELPER.classify.system, schema: HELPER.classify.schema,
       parts: [media(file.mime, file.b64), { text: src.text || 'Classifie.' }], meta: { batch_id: b.id, input_type: src.input_type } });
     kind = out.kind;
     if (kind === 'other' || out.confidence < 0.6) {
       b.payload.photo_ask = true;
-      b.payload.note = `🤔 Ce n'est ni un ticket ni des notes manuscrites (${esc(clip(out.text, 80))}). Les cours vont au bot DMS. Je fais quoi ?`;
+      b.payload.note = STR.photoOther(esc(clip(out.text, 80)));
       return renderOut(ctx, b, L);
     }
   } else if (!src.text) {
-    await tgEdit(ctx, ph.message_id, '🤷 Je gère le texte, les vocaux, les photos et les PDF.');
+    await tgEdit(ctx, ph.message_id, STR.notMedia);
     ctx.batch = null;
     return;
   }
-  if (!src.text && !file) { await tgEdit(ctx, ph.message_id, '🤷 Je n\'ai rien entendu.'); ctx.batch = null; return; }
+  if (!src.text && !file) { await tgEdit(ctx, ph.message_id, STR.heardNothing); ctx.batch = null; return; }
   if (chat && !file) {
     ctx.batch = null;
     if (!(await chatTurn(ctx, L, src.text, chat, ph.message_id)).capture) return;
@@ -146,25 +146,33 @@ async function processContent(ctx, L, b, file, kind) {
   await finalizeNew(ctx, L, b, fresh);
   const ask = b.payload.items.find(i => i.state === 'needs_type' && i.clarify);
   if (ask) {
-    b.payload.note = `❓ ${esc(ask.clarify)}\n<i>Réponds en texte ou touche un bouton.</i>`;
+    b.payload.note = `❓ ${esc(ask.clarify)}\n${STR.clarifyHint}`;
     ctx.ops.push(chatStateOp({ pending_id: b.id, clarify: { idx: ask.idx }, turns: [{ who: 'Bot', text: ask.clarify }] }));
   }
   await renderOut(ctx, b, L);
 }
 
 // ---------- callbacks ----------
-function replaceRows(markup, rows, text) {
-  const kb = (markup?.inline_keyboard || []).map(r => r);
+// sib = callback_data of the item's own buttons. Finding its rows by token stays right after earlier taps
+// collapsed other items' rows (stored indices drift). Buttons sent before sib existed fall back to indices.
+function replaceRows(markup, rows, text, sib) {
+  const kb = markup?.inline_keyboard || [];
+  const mine = sib ? kb.flatMap((r, i) => (r.some(x => sib.includes(x.callback_data)) ? [i] : [])) : rows;
   const out = [];
-  kb.forEach((r, i) => { if (rows[0] === i) out.push([{ text, callback_data: 'noop' }]); else if (!rows.includes(i)) out.push(r); });
+  kb.forEach((r, i) => { if (mine[0] === i) out.push([{ text, callback_data: 'noop' }]); else if (!mine.includes(i)) out.push(r); });
   return out;
+}
+// Tags every button created since callbacks[from] with the group's callback_data (see replaceRows).
+function linkSiblings(ctx, from) {
+  const g = ctx.callbacks.slice(from), sib = g.map(c => 'cb:' + c.token);
+  for (const c of g) c.data.sib = sib;
 }
 
 async function onCallback(ctx, cq) {
   ctx.cqMsg = cq.message;
   if (cq.data === 'noop') return tgAnswer(ctx, cq.id);
   const cb = ctx.db.cb;
-  if (!cb) return tgAnswer(ctx, cq.id, 'Déjà fait ✔️');
+  if (!cb) return tgAnswer(ctx, cq.id, STR.alreadyDone);
   await tgAnswer(ctx, cq.id);
   const a = cb.action, d = cb.data || {};
   ctx.stage = 'button ' + a;
@@ -174,13 +182,14 @@ async function onCallback(ctx, cq) {
     let label;
     if (a === 'done') { await N(ctx, 'PATCH', `/pages/${d.task_id}`, { properties: { Status: { status: { name: 'Done' } } } }); label = `✔️ ${d.name}`; }
     if (a === 'mv') { await N(ctx, 'PATCH', `/pages/${d.task_id}`, { properties: { 'Due date': { date: { start: d.date } } } }); label = `➡️ ${d.name} → ${fmtDay(d.date)}`; }
-    if (a === 'keep') label = `= ${d.name} (inchangée)`;
+    if (a === 'keep') label = STR.taskKept(d.name);
     if (a === 'mvo') {
       ctx.ops.push({ op: 'state_set', row: { chat_id: +SB.CHAT_ID, awaiting: 'other_date', ref: { task_id: d.task_id, name: d.name } } });
-      label = `📅 ${d.name} : réponds avec la date`;
+      label = STR.taskAskDate(d.name);
     }
-    return T(ctx, 'editMessageReplyMarkup', { chat_id: SB.CHAT_ID, message_id: cq.message.message_id, reply_markup: { inline_keyboard: replaceRows(cq.message.reply_markup, d.rows, clip(label, 60)) } });
+    return T(ctx, 'editMessageReplyMarkup', { chat_id: SB.CHAT_ID, message_id: cq.message.message_id, reply_markup: { inline_keyboard: replaceRows(cq.message.reply_markup, d.rows, clip(label, 60), d.sib) } });
   }
+  if (a === 'hab') return habitTap(ctx, cq, d);
   if (a === 'chatsave') return chatSave(ctx, cq, d);
   if (a === 'carddel') { ctx.ops.push({ op: 'card_del', card_last4: d.last4 }); ctx.db.card_map = (ctx.db.card_map || []).filter(c => c.card_last4 !== d.last4); return cardsMessage(ctx, cq.message.message_id); }
 
@@ -204,7 +213,7 @@ async function onCallback(ctx, cq) {
     it.state = 'deleted'; flag(ctx, b, { item_idx: it.idx, was_cancelled: true });
   } else if (a === 'edit') {
     ctx.ops.push({ op: 'state_set', row: { chat_id: +SB.CHAT_ID, awaiting: 'edit_batch', ref: { pending_id: b.id } } });
-    b.payload.note = '✏️ <b>Réponds avec ta correction</b>, ex. « 2: catégorie transport », « c\'était Revolut », « 1: pour mardi ».';
+    b.payload.note = STR.editPrompt;
   } else if (a === 'undo') {
     for (const i of items.filter(x => x.state === 'saved')) { await trashItem(ctx, i); i.state = 'undone'; flag(ctx, b, { item_idx: i.idx, was_undone: true }); }
     b.payload.budget_lines = null;
@@ -214,7 +223,7 @@ async function onCallback(ctx, cq) {
     for (const i of [it, ...targets]) { i.data[d.field] = acc; i.uncertain = (i.uncertain || []).filter(f => f !== d.field); const v = validateFinance(ctx, i); i.errors = v.errors; }
     if (d.card && d.field === 'account') {
       ctx.ops.push({ op: 'card_set', row: { card_last4: d.card, account: d.name, account_page_id: d.id } });
-      b.payload.note = `💳 Carte ••${d.card} → ${esc(d.name)} mémorisée.`;
+      b.payload.note = STR.cardSaved(d.card, esc(d.name));
     }
   } else if (a === 'type' && it) {
     await retype(ctx, L, b, it, d.type, it.span);
@@ -282,7 +291,7 @@ function applyChange(ctx, L, it, field, value) {
   } else if (it.type === 'task') {
     if (field === 'name') d.name = clip(val, 100);
     else if (field === 'due_date') { if (/^(none|null|)$/i.test(val)) d.due_date = null; else if (isDate(val)) d.due_date = val; else return false; d.priority = priorityFor(today(ctx), d.due_date, d.urgent); }
-    else if (field === 'priority') { const p = ['High', 'Medium', 'Low'].find(x => norm(x) === norm(val)); if (!p) return false; d.priority = p; d.priority_reason = 'choisie à la main'; }
+    else if (field === 'priority') { const p = ['High', 'Medium', 'Low'].find(x => norm(x) === norm(val)); if (!p) return false; d.priority = p; d.priority_reason = STR.prioByHand; }
     else if (field === 'tags') d.tags = val.split(/[,;]/).map(x => SB.TAGS.find(t => norm(t) === norm(x))).filter(Boolean).slice(0, 2);
     else if (field === 'goal') {
       if (/^(none|null|)$/i.test(val)) d.goal = null;
@@ -314,16 +323,16 @@ async function onEditText(ctx, m, st) {
   }
   if (!changed.size) {
     ctx.ops.push({ op: 'state_set', row: { chat_id: +SB.CHAT_ID, awaiting: 'edit_batch', ref: { pending_id: b.id } } });
-    b.payload.note = '🤔 Je n\'ai pas compris la correction. Réessaie, ex. « 2: montant 12,50 ».';
+    b.payload.note = STR.editNotUnderstood;
     await tgReact(ctx, m.message_id, '🤔');
     return renderOut(ctx, b, L);
   }
   for (const [it, fields] of changed) {
-    if (it.state === 'pending') { const v = validateFinance(ctx, it); it.errors = v.errors; it.warnings = (it.warnings || []).filter(w => !/devise/.test(w)).concat(v.warnings); }
+    if (it.state === 'pending') { const v = validateFinance(ctx, it); it.errors = v.errors; it.warnings = (it.warnings || []).filter(w => !STR.CURRENCY_RE.test(w)).concat(v.warnings); }
     else await updateItem(ctx, L, b, it, fields);
     flag(ctx, b, { item_idx: it.idx, was_edited: true, edited_fields: fields });
   }
-  b.payload.note = `✏️ Corrigé : ${[...changed].map(([it, f]) => `${it.idx + 1} (${f.join(', ')})`).join(' · ')}`;
+  b.payload.note = STR.edited([...changed].map(([it, f]) => `${it.idx + 1} (${f.join(', ')})`).join(' · '));
   await tgReact(ctx, m.message_id, '👌');
   await renderOut(ctx, b, L);
 }
@@ -334,10 +343,10 @@ async function onOtherDate(ctx, m, st) {
   const { out } = await llm(ctx, { kind: 'date', system: fill(HELPER.date.system, promptVars(ctx, L)), schema: HELPER.date.schema, parts: [{ text: m.text }] });
   if (!isDate(out.due_date)) {
     ctx.ops.push({ op: 'state_set', row: { chat_id: +SB.CHAT_ID, awaiting: 'other_date', ref: st.ref } });
-    return tgSend(ctx, `🤔 Pas compris la date pour « ${esc(st.ref.name)} ». Ex. « jeudi », « le 20 », « dans 3 jours ».`, null, { reply_parameters: { message_id: m.message_id } });
+    return tgSend(ctx, STR.dateNotUnderstood(esc(st.ref.name)), null, { reply_parameters: { message_id: m.message_id } });
   }
   await N(ctx, 'PATCH', `/pages/${st.ref.task_id}`, { properties: { 'Due date': { date: { start: out.due_date } } } });
-  return tgSend(ctx, `📅 « ${esc(st.ref.name)} » → ${fmtDay(out.due_date)}`, null, { reply_parameters: { message_id: m.message_id } });
+  return tgSend(ctx, STR.dateMoved(esc(st.ref.name), fmtDay(out.due_date)), null, { reply_parameters: { message_id: m.message_id } });
 }
 
 // ---------- 🔍 expand ----------
@@ -363,13 +372,13 @@ async function expandIdea(ctx, L, b, it) {
     related = (r.out.related || []).filter(i => top[i]).slice(0, 3).map(i => top[i]);
   }
   const blocks = [
-    para('Problème : ' + out.problem), para('Pourquoi : ' + out.why), para('Angles'),
-    ...out.angles.slice(0, 3).map(bullet), para('Risques'), ...out.risks.slice(0, 3).map(bullet),
-    para('Prochaine étape : ' + out.next_step),
+    para(STR.xProblem + out.problem), para(STR.xWhy + out.why), para(STR.xAngles),
+    ...out.angles.slice(0, 3).map(bullet), para(STR.xRisks), ...out.risks.slice(0, 3).map(bullet),
+    para(STR.xNext + out.next_step),
   ];
-  if (related.length) blocks.push(linkPara('Liés : ', related));
+  if (related.length) blocks.push(linkPara(STR.xRelated, related));
   await N(ctx, 'PATCH', `/blocks/${it.notion.id}/children`, { children: blocks });
-  d.expanded = `${out.summary} → ${out.next_step}${related.length ? ` (${related.length} lié${related.length > 1 ? 's' : ''})` : ''}`;
+  d.expanded = `${out.summary} → ${out.next_step}${related.length ? STR.xRelatedN(related.length) : ''}`;
 }
 
 // ---------- commands ----------
@@ -391,7 +400,7 @@ async function onCommand(ctx, m, text) {
     const mm = /^(\d{4})\s+(.+)$/.exec(args.join(' '));
     if (mm) {
       const a = resolveAccount(await lists(ctx), mm[2]);
-      if (!a) return tgSend(ctx, `Compte inconnu : ${esc(mm[2])}`);
+      if (!a) return tgSend(ctx, STR.unknownAccount(esc(mm[2])));
       ctx.ops.push({ op: 'card_set', row: { card_last4: mm[1], account: a.name, account_page_id: a.id } });
       ctx.db.card_map = [...(ctx.db.card_map || []).filter(c => c.card_last4 !== mm[1]), { card_last4: mm[1], account: a.name, account_page_id: a.id }];
     }
@@ -399,22 +408,22 @@ async function onCommand(ctx, m, text) {
   }
   if (cmd === '/undo') {
     const b = rowToBatch(ctx.db.pending);
-    if (!b) return tgSend(ctx, 'Rien à annuler.');
+    if (!b) return tgSend(ctx, STR.nothingToUndo);
     ctx.batch = b;
     const L = await lists(ctx);
     const saved = b.payload.items.filter(x => x.state === 'saved');
     for (const i of saved) { await trashItem(ctx, i); i.state = 'undone'; flag(ctx, b, { item_idx: i.idx, was_undone: true }); }
     b.payload.budget_lines = null;
     await renderOut(ctx, b, L);
-    return tgSend(ctx, `↩️ ${saved.length} élément${saved.length > 1 ? 's' : ''} annulé${saved.length > 1 ? 's' : ''} (corbeille Notion).`, null, { reply_parameters: { message_id: b.telegram_message_id } });
+    return tgSend(ctx, STR.undoneN(saved.length), null, { reply_parameters: { message_id: b.telegram_message_id } });
   }
-  return tgSend(ctx, 'Commande inconnue. /help');
+  return tgSend(ctx, STR.unknownCmd);
 }
 
 async function cardsMessage(ctx, editId) {
   const cards = (ctx.db.card_map || []).sort((x, y) => x.card_last4.localeCompare(y.card_last4));
-  const text = ['💳 <b>Cartes → comptes</b>', ...(cards.length ? cards.map(c => `••${c.card_last4} → ${esc(c.account)}`) : ['(aucune)']), '',
-    'Ajouter / changer : <code>/cards 1234 Revolut</code>. Une carte inconnue sur un ticket est demandée une fois puis mémorisée.'].join('\n');
+  const text = [STR.cardsTitle, ...(cards.length ? cards.map(c => `••${c.card_last4} → ${esc(c.account)}`) : [STR.none]), '',
+    STR.cardsHelp].join('\n');
   const kb = cards.map(c => [btn(ctx, `🗑 ••${c.card_last4}`, 'carddel', { last4: c.card_last4 })]);
   return editId ? tgEdit(ctx, editId, text, kb) : tgSend(ctx, text, kb);
 }
@@ -428,7 +437,7 @@ async function openTasks(ctx, until) {
 }
 function taskLine(ctx, t) {
   const late = t.due ? daysBetween(t.due, today(ctx)) : 0;
-  return `${PRIO[t.priority] || '▫️'} <a href="${esc(t.url)}">${esc(t.name)}</a>${late > 0 ? `  <i>⏰ en retard de ${late} j</i>` : ''}`;
+  return `${PRIO[t.priority] || '▫️'} <a href="${esc(t.url)}">${esc(t.name)}</a>${late > 0 ? STR.late(late) : ''}`;
 }
 function taskKb(ctx, tasks, evening) {
   const kb = [];
@@ -436,16 +445,17 @@ function taskKb(ctx, tasks, evening) {
   for (const t of tasks.slice(0, evening ? 12 : 25)) {
     const name = clip(t.name, 40);
     if (!evening) { const r = kb.length; kb.push([btn(ctx, `✅ ${name}`, 'done', { task_id: t.id, name, rows: [r] })]); continue; }
-    const r = kb.length, rows = [r, r + 1];
+    const r = kb.length, rows = [r, r + 1], from = ctx.callbacks.length;
     kb.push([btn(ctx, `✅ ${name}`, 'done', { task_id: t.id, name, rows })]);
-    kb.push([btn(ctx, '➡️ Demain (suggéré)', 'mv', { task_id: t.id, name, rows, date: tomorrow }), btn(ctx, '📅 Autre date', 'mvo', { task_id: t.id, name, rows }), btn(ctx, '= Garder', 'keep', { task_id: t.id, name, rows })]);
+    kb.push([btn(ctx, STR.bTomorrow, 'mv', { task_id: t.id, name, rows, date: tomorrow }), btn(ctx, STR.bOtherDate, 'mvo', { task_id: t.id, name, rows }), btn(ctx, STR.bKeep, 'keep', { task_id: t.id, name, rows })]);
+    linkSiblings(ctx, from);
   }
   return kb;
 }
 async function tasksMessage(ctx) {
   const tasks = await openTasks(ctx, today(ctx));
-  if (!tasks.length) return tgSend(ctx, '🎉 <b>Rien pour aujourd\'hui</b>\n<i>Aucune tâche du jour ni en retard.</i>');
-  return tgSend(ctx, [`📋 <b>AUJOURD'HUI</b>  ·  ${tasks.length} tâche${tasks.length > 1 ? 's' : ''}`, `<i>${fmtDay(today(ctx))} · du jour + en retard</i>`, '', ...tasks.map(t => taskLine(ctx, t)), '', '<i>Touche une tâche ci-dessous quand elle est faite.</i>'].join('\n'), taskKb(ctx, tasks, false));
+  if (!tasks.length) return tgSend(ctx, STR.nothingToday);
+  return tgSend(ctx, [STR.todayTitle(tasks.length), STR.todaySub(fmtDay(today(ctx))), '', ...tasks.map(t => taskLine(ctx, t)), '', STR.todayHint].join('\n'), taskKb(ctx, tasks, false));
 }
 
 async function monthText(ctx) {
@@ -456,15 +466,15 @@ async function monthText(ctx) {
     nQuery(ctx, SB.DS.incomes, { filter: { property: 'Date', date: { on_or_after: start } } }, 500)]);
   const sum = rows => rows.reduce((s, p) => s + (p.properties.Amount?.number || 0), 0);
   const out = sum(exp), inn = sum(inc);
-  const month = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric', timeZone: SB.TZ }).format(new Date(t + 'T12:00:00Z'));
+  const month = new Intl.DateTimeFormat(STR.LOCALE, { month: 'long', year: 'numeric', timeZone: SB.TZ }).format(new Date(t + 'T12:00:00Z'));
   const lines = [`📅 <b>${esc(month.toUpperCase())}</b>`, '',
-    `🔴 Dépenses   <b>${eur(out)}</b>`, `🟢 Revenus    <b>${eur(inn)}</b>`, `${inn - out >= 0 ? '📈' : '📉'} Net           <b>${eur(inn - out)}</b>`, '', '━━━━━━━━━━━━', '📊 <b>Budgets</b>'];
+    `${STR.mExpenses}   <b>${eur(out)}</b>`, `${STR.mIncome}      <b>${eur(inn)}</b>`, `${inn - out >= 0 ? '📈' : '📉'} ${STR.mNet}           <b>${eur(inn - out)}</b>`, '', '━━━━━━━━━━━━', STR.mBudgets];
   const free = [];
   for (const c of L.categories.sort((x, y) => y.spent - x.spent)) {
     if (!c.budget) { if (c.spent) free.push(`• ${esc(c.name)}  ${eur(c.spent)}`); continue; }
     lines.push('', budgetLine(c.name, c.spent, c.budget));
   }
-  if (free.length) lines.push('', '<i>Sans budget</i>', ...free);
+  if (free.length) lines.push('', STR.mNoBudget, ...free);
   return lines.join('\n');
 }
 

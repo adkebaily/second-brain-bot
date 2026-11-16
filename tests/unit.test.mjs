@@ -8,7 +8,7 @@ import path from 'node:path';
 const dir = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src');
 const lib = fs.readdirSync(dir).filter(f => f.endsWith('.js')).sort().map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
 const S = vm.createContext({ Buffer, setTimeout, Intl, console, Date, Math, JSON });
-vm.runInContext(lib + '\nthis.X = { SB, paris, addDays, fmtDay, calendar, priorityFor, postFinance, validateFinance, needsAccount, postTask, postBraindump, applyChange, renderBatch, finish, makeCtx, prepare, dueClaims, parisMidnight, sim, route, computeStatus, weekStart, replaceRows, chatTurn, mainEngine, learningProps };', S);
+vm.runInContext(lib + '\nthis.X = { SB, paris, addDays, fmtDay, calendar, priorityFor, postFinance, validateFinance, needsAccount, postTask, postBraindump, applyChange, renderBatch, finish, makeCtx, prepare, dueClaims, parisMidnight, sim, route, computeStatus, weekStart, replaceRows, chatTurn, mainEngine, learningProps, taskKb, habitKb, habitStreak, habitTap, schedEngine, STR };', S);
 const X = S.X;
 X.SB.CHAT_ID = '111111111'; // placeholder in src; real id comes from config.local.json at deploy
 // values from the vm realm have other prototypes; compare as plain JSON
@@ -27,7 +27,7 @@ const txn = o => ({ kind: 'expense', title: 'Café', amount: 4, currency: 'EUR',
 
 test('dates: Paris day, weekday labels, calendar, week start, DST-aware midnight', () => {
   assert.equal(X.paris(new Date('2026-11-11T23:30:00Z')).date, '2026-11-12'); // 00:30 in Paris
-  assert.equal(X.fmtDay('2026-11-16'), 'lun. 16/11');
+  assert.equal(X.fmtDay('2026-11-16'), 'Mon 16/11');
   assert.match(X.calendar(T0, 1, 1), /2026-11-10 mardi \(hier\)\n2026-11-11 mercredi \(aujourd'hui\)\n2026-11-12 jeudi \(demain\)/);
   assert.equal(X.weekStart('2026-11-15'), '2026-11-09');
   assert.equal(X.parisMidnight('2026-11-09'), '2026-11-09T00:00:00+01:00');
@@ -61,7 +61,7 @@ test('finance: cash alias, card map, receipt total mismatch lowers confidence', 
   assert.equal(X.needsAccount(u.data), 'account');
   const r = X.postFinance(c, L, { receipt_total: 10, transactions: [txn({ amount: 6 }), txn({ amount: 3.5, category: 'Shopping' })] }, { messageDate: T0 });
   assert.ok(r.every(i => i.confidence <= 0.5));
-  assert.match(r[0].warnings[0], /≠ total du ticket/);
+  assert.match(r[0].warnings[0], /≠ receipt total/);
   const ok = X.postFinance(c, L, { receipt_total: 9.53, transactions: [txn({ amount: 6 }), txn({ amount: 3.5 })] }, { messageDate: T0 });
   assert.equal(ok[0].warnings.length, 0); // within ±0.05 €
 });
@@ -81,11 +81,11 @@ test('finance validation: amount, date window, category, currency', () => {
   const c = ctxAt(T0);
   const v = o => { const [i] = X.postFinance(c, L, { transactions: [txn(o)] }, { messageDate: T0 }); return X.validateFinance(c, i); };
   deq(v({}).errors, []);
-  assert.ok(v({ amount: 0 }).errors.includes('montant invalide'));
-  assert.ok(v({ date: '2026-11-13' }).errors.includes('date dans le futur'));
+  assert.ok(v({ amount: 0 }).errors.includes('invalid amount'));
+  assert.ok(v({ date: '2026-11-13' }).errors.includes('date in the future'));
   deq(v({ date: '2026-11-12' }).errors, []); // +1 day allowed
-  assert.ok(v({ date: '2025-11-01' }).errors.includes("date de plus d'un an"));
-  assert.ok(v({ category: 'Bogus' }).errors.includes('catégorie manquante'));
+  assert.ok(v({ date: '2025-11-01' }).errors.includes('date more than a year ago'));
+  assert.ok(v({ category: 'Bogus' }).errors.includes('missing category'));
   assert.match(v({ currency: 'USD' }).warnings[0], /USD/);
 });
 
@@ -97,7 +97,7 @@ test('task: past date dropped unless explicit; goal link ≥0.7 else suggestion;
   deq([...a.data.tags], ['Personel']);
   const p = X.postTask(c, L, { ...base, due_date: '2026-11-01' });
   assert.equal(p.data.due_date, null);
-  assert.match(p.warnings[0], /date passée/);
+  assert.match(p.warnings[0], /past date/);
   assert.equal(X.postTask(c, L, { ...base, due_date: '2026-11-01', due_is_past_ok: true }).data.due_date, '2026-11-01');
   assert.equal(X.postTask(c, L, { ...base, goal_index: 0, goal_confidence: 0.85 }).data.goal.id, 'g1');
   const s = X.postTask(c, L, { ...base, goal_index: 0, goal_confidence: 0.5 }).data;
@@ -137,13 +137,13 @@ test('recap keyboard: no ✅ until account known; account picker; 🗑 per line;
   X.computeStatus(b);
   const { text, kb } = X.renderBatch(c, b, L);
   const labels = kb.flat().map(x => x.text);
-  assert.ok(!labels.includes('✅ Tout enregistrer'));
+  assert.ok(!labels.includes('✅ Save all'));
   assert.ok(labels.includes('Revolut') && labels.includes('🗑 1') && labels.includes('🗑 2'));
-  assert.match(text, /<b>compte \?<\/b>/);
+  assert.match(text, /<b>account\?<\/b>/);
   assert.ok(kb.flat().every(x => x.callback_data === 'noop' || /^cb:[A-Za-z0-9]{10}$/.test(x.callback_data)));
   assert.ok(kb.flat().every(x => Buffer.byteLength(x.callback_data) <= 64));
   b.payload.items[0].data.account = { id: 'a-rev', name: 'Revolut' };
-  assert.ok(X.renderBatch(c, b, L).kb.flat().some(x => x.text === '✅ Tout enregistrer'));
+  assert.ok(X.renderBatch(c, b, L).kb.flat().some(x => x.text === '✅ Save all'));
 });
 
 test('mixed batch: instant item saved + finance pending → open; undo/edit buttons; status transitions', () => {
@@ -155,7 +155,7 @@ test('mixed batch: instant item saved + finance pending → open; undo/edit butt
   assert.equal(b.status, 'open');
   assert.equal(b.type, 'mixed');
   const labels = X.renderBatch(c, b, L).kb.flat().map(x => x.text);
-  assert.ok(labels.includes('✅ Tout enregistrer') && labels.includes('↩️ Défaire') && labels.some(l => l.startsWith('🎯 2')));
+  assert.ok(labels.includes('✅ Save all') && labels.includes('↩️ Undo') && labels.some(l => l.startsWith('🎯 2')));
   b.payload.items[0].state = 'saved'; X.computeStatus(b); assert.equal(b.status, 'saved');
   b.payload.items.forEach(i => (i.state = 'undone')); X.computeStatus(b); assert.equal(b.status, 'undone');
 });
@@ -317,4 +317,58 @@ test('learning: 📚 tap with a list cache from before the Learning Library refr
   const page = calls.find(o => o.url.endsWith('/pages') && o.method === 'POST');
   assert.equal(page.body.properties['Files & media'].files[0].external.url, 'https://youtube.com/@x');
   assert.ok(pending.payload.items[0].data.moved || c.batches?.[0]?.payload.items[0].data.moved);
+});
+
+// ---------- habits check-in + evening row replacement ----------
+const habitRowAt = (date, done = [], skipped = []) => ({ id: 'p-' + date, properties: {
+  Date: { date: { start: date } }, A: { checkbox: done.includes('A') }, B: { checkbox: done.includes('B') },
+  Skipped: { multi_select: skipped.map(name => ({ name })) } } });
+
+test('habits: streak counts done days, passes over skipped ones, stops at a miss or a missing row', () => {
+  const byDate = { '2026-11-15': habitRowAt('2026-11-15', ['A']), '2026-11-14': habitRowAt('2026-11-14', [], ['A']), '2026-11-13': habitRowAt('2026-11-13', ['A', 'B']), '2026-11-12': habitRowAt('2026-11-12') };
+  assert.equal(X.habitStreak(byDate, 'A', '2026-11-15'), 2); // done, skip, done, miss
+  assert.equal(X.habitStreak(byDate, 'B', '2026-11-15'), 0);
+  assert.equal(X.habitStreak({}, 'A', '2026-11-15'), 0);
+});
+
+test('habits: one ✅ row + ❌/⏭ row per open habit, answered ones are labels, summary only when nothing is left', () => {
+  const c = ctxAt('2026-11-16');
+  const byDate = { '2026-11-16': habitRowAt('2026-11-16', ['B']), '2026-11-15': habitRowAt('2026-11-15', ['A', 'B']) };
+  const kb = X.habitKb(c, ['A', 'B'], byDate, '2026-11-16');
+  deq(kb.map(r => r.map(b => b.text)), [['✅ A 🔥 1'], ['❌ Missed', '⏭ Skip'], ['✅ B 🔥 2']]);
+  assert.ok(kb.flat().every(x => x.callback_data === 'noop' || /^cb:[A-Za-z0-9]{10}$/.test(x.callback_data)));
+  deq(c.callbacks.map(x => x.data.state), ['done', 'missed', 'skip']);
+  assert.ok(c.callbacks.every(x => x.action === 'hab' && x.data.page === 'p-2026-11-16' && x.data.sib.length === 3));
+  const all = X.habitKb(ctxAt('2026-11-16'), ['B'], byDate, '2026-11-16');
+  deq(all.map(r => r[0].text), ['✅ B 🔥 2', 'Today: 1/1 habits done']);
+});
+
+test('habits: taps write checkbox + Skipped, edit only that row, add the summary after the last one', async () => {
+  const c = ctxAt('2026-11-16');
+  const byDate = { '2026-11-16': habitRowAt('2026-11-16') };
+  let markup = { inline_keyboard: X.habitKb(c, ['A', 'B'], byDate, '2026-11-16') };
+  const cbs = c.callbacks;
+  const patches = [], edits = [];
+  const k = X.makeCtx({ httpRequest: async o => {
+    if (o.url.includes('api.notion.com') && o.method === 'GET') return { statusCode: 200, body: habitRowAt('2026-11-16', [], ['C']) }; // C skipped meanwhile
+    if (o.url.includes('api.notion.com')) { patches.push(o.body.properties); return { statusCode: 200, body: {} }; }
+    edits.push(o.body.reply_markup.inline_keyboard); return { statusCode: 200, body: { ok: true, result: true } };
+  } }, {}, {});
+  const tap = async cb => { await X.habitTap(k, { message: { message_id: 7, reply_markup: markup } }, JSON.parse(JSON.stringify(cb.data))); markup = { inline_keyboard: edits.at(-1) }; };
+  await tap(cbs.find(x => x.data.habit === 'B' && x.data.state === 'done'));
+  deq(patches[0], { B: { checkbox: true }, Skipped: { multi_select: [{ name: 'C' }] } }); // another habit's skip is kept
+  deq(markup.inline_keyboard.map(r => r.map(b => b.text)), [['✅ A'], ['❌ Missed', '⏭ Skip'], ['✅ B 🔥 1']]);
+  await tap(cbs.find(x => x.data.habit === 'A' && x.data.state === 'missed'));
+  deq(patches[1], { A: { checkbox: false }, Skipped: { multi_select: [{ name: 'C' }] } });
+  deq(markup.inline_keyboard.map(r => r[0].text), ['❌ A', '✅ B 🔥 1', 'Today: 1/2 habits done']);
+});
+
+test('evening tasks: second tap replaces its own rows after the first tap collapsed others (token lookup)', () => {
+  const c = ctxAt('2026-11-16');
+  let kb = X.taskKb(c, [{ id: 'a', name: 'Task A' }, { id: 'b', name: 'Task B' }], true);
+  const d = name => c.callbacks.find(x => x.action === 'done' && x.data.name === name).data;
+  kb = X.replaceRows({ inline_keyboard: kb }, d('Task A').rows, '✔️ Task A', d('Task A').sib);
+  kb = X.replaceRows({ inline_keyboard: kb }, d('Task B').rows, '✔️ Task B', d('Task B').sib);
+  deq(kb.map(r => r.map(b => b.text)), [['✔️ Task A'], ['✔️ Task B']]);
+  deq(c.callbacks.find(x => x.action === 'mv').data.date, '2026-11-17'); // payloads unchanged otherwise
 });

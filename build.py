@@ -57,18 +57,18 @@ const errors = [];
 try { await mainEngine(ctx, prep); }
 catch (e) {
   errors.push(`[${ctx.stage || 'main'}] ${redact(ctx, e.message)}`);
-  if (ctx.batch?.telegram_message_id) await tgEdit(ctx, ctx.batch.telegram_message_id, `❌ Erreur (${esc(ctx.stage || 'main')}) : ${esc(clip(redact(ctx, e.message), 300))}`).catch(() => null);
+  if (ctx.batch?.telegram_message_id) await tgEdit(ctx, ctx.batch.telegram_message_id, STR.error(esc(ctx.stage || 'main'), esc(clip(redact(ctx, e.message), 300)))).catch(() => null);
   if (ctx.batch) { if (ctx.batch.payload.items.some(i => i.notion)) computeStatus(ctx.batch); else if (!ctx.db.pending) ctx.batch = null; }
 }
 return [{ json: { ops: finish(ctx), errors } }];""",
-    'sched_prepare': "return [{ json: { load: { chat_id: +SB.CHAT_ID, sched: { claims: dueClaims() } } } }];",
+    'sched_prepare': "const manual = $input.first().json.manual === true;\nreturn [{ json: { manual, load: { chat_id: +SB.CHAT_ID, sched: { claims: manual ? [] : dueClaims() } } } }];",
     'sched_engine': """const ctx = makeCtx(this.helpers, $env, $input.first().json.db);
 let errors;
-try { errors = await schedEngine(ctx); } catch (e) { errors = [`[${ctx.stage || 'scheduler'}] ${redact(ctx, e.message)}`]; }
+try { errors = await schedEngine(ctx, $('Prepare').first().json.manual); } catch (e) { errors = [`[${ctx.stage || 'scheduler'}] ${redact(ctx, e.message)}`]; }
 return [{ json: { ops: finish(ctx), errors } }];""",
     'test_prepare': """const body = $input.first().json.body || {};
 if (body.update) { const p = prepare(body.update); return [{ json: p || { skip: true, load: { chat_id: +SB.CHAT_ID } } }]; }
-if (body.sched) return [{ json: { sched: true, load: { chat_id: +SB.CHAT_ID, sched: { claims: body.claims || [] } } } }];
+if (body.sched) return [{ json: { sched: true, manual: !!body.manual, load: { chat_id: +SB.CHAT_ID, sched: { claims: body.manual ? [] : body.claims || [] } } } }];
 return [{ json: { eval: body, load: { chat_id: +SB.CHAT_ID } } }];""",
     'test_engine': """const prep = $('Prepare').first().json;
 const ctx = makeCtx(this.helpers, $env, $input.first().json.db);
@@ -78,20 +78,20 @@ if (prep.eval) {
   catch (e) { return [{ json: { ops: [], errors: [], result: { error: redact(ctx, e.message) } } }]; }
 }
 const errors = [];
-try { if (prep.sched) errors.push(...await schedEngine(ctx)); else await mainEngine(ctx, prep); }
+try { if (prep.sched) errors.push(...await schedEngine(ctx, prep.manual)); else await mainEngine(ctx, prep); }
 catch (e) {
   errors.push(`[${ctx.stage || 'main'}] ${redact(ctx, e.message)}`);
-  if (ctx.batch?.telegram_message_id) await tgEdit(ctx, ctx.batch.telegram_message_id, `❌ Erreur (${esc(ctx.stage || 'main')}) : ${esc(clip(redact(ctx, e.message), 300))}`).catch(() => null);
+  if (ctx.batch?.telegram_message_id) await tgEdit(ctx, ctx.batch.telegram_message_id, STR.error(esc(ctx.stage || 'main'), esc(clip(redact(ctx, e.message), 300)))).catch(() => null);
   if (ctx.batch) { if (ctx.batch.payload.items.some(i => i.notion)) computeStatus(ctx.batch); else if (!ctx.db.pending) ctx.batch = null; }
 }
 const ops = finish(ctx);
-return [{ json: { ops, errors, result: { errors, batches: (ctx.batches || []).concat(ctx.batch && !(ctx.batches || []).includes(ctx.batch) ? [ctx.batch] : []), ops: ops.map(o => o.op), logs: ctx.logs.length } } }];""",
+return [{ json: { ops, errors, result: { errors, batches: (ctx.batches || []).concat(ctx.batch && !(ctx.batches || []).includes(ctx.batch) ? [ctx.batch] : []), ops: ops.map(o => o.op), logs: ctx.logs.length, sent: ctx.sent } } }];""",
     'raise': "const e = $('Engine').first().json.errors || [];\nif (e.length) throw new Error(e.join(' | '));\nreturn [];",
     'error': """const x = $input.first().json;
 const ctx = makeCtx(this.helpers, $env, {});
 const err = x.execution?.error || x.trigger?.error || {};
 const node = x.execution?.lastNodeExecuted || err.node?.name || '?';
-await tgSend(ctx, `⚠️ <b>${esc(x.workflow?.name || 'workflow')}</b> · nœud <b>${esc(node)}</b>\\n${esc(clip(redact(ctx, err.message || 'erreur inconnue'), 1500))}${x.execution?.id ? `\\nexécution #${esc(x.execution.id)}` : ''}`);
+await tgSend(ctx, STR.errorWf(esc(x.workflow?.name || 'workflow'), esc(node), esc(clip(redact(ctx, err.message || STR.unknownError), 1500)), x.execution?.id && esc(x.execution.id)));
 return [];""",
 }
 
@@ -131,6 +131,11 @@ def workflows(lib, error_id=None):
          'parameters': {'rule': {'interval': [{'field': 'cronExpression', 'expression': '*/10 * * * *'}]}}},
         {'id': wid('init'), 'name': 'On n8n start', 'type': 'n8n-nodes-base.n8nTrigger', 'typeVersion': 1, 'position': [0, 200],
          'parameters': {'events': ['init']}},
+        # TEMPORARY: fire the evening review + habits check-in by hand (doesn't use up today's 21:00 send)
+        {'id': wid('manual'), 'name': 'Run evening review now (temporary)', 'type': 'n8n-nodes-base.manualTrigger', 'typeVersion': 1,
+         'position': [-220, 400], 'parameters': {}},
+        {'id': wid('mark'), 'name': 'Mark manual', 'type': 'n8n-nodes-base.set', 'typeVersion': 3.4, 'position': [0, 400],
+         'parameters': {'assignments': {'assignments': [{'id': wid('mark-a'), 'name': 'manual', 'value': True, 'type': 'boolean'}]}, 'options': {}}},
     ] + pipeline(lib, 'sched_prepare', 'sched_engine') + [code('Raise errors', '', 'raise', [1100, 0])]
     test_nodes = [
         {'id': wid('hook'), 'name': 'Webhook', 'type': 'n8n-nodes-base.webhook', 'typeVersion': 2, 'position': [0, 0], 'webhookId': wid('test-hook'),
@@ -143,6 +148,8 @@ def workflows(lib, error_id=None):
                  code('Notify Telegram', lib, 'error', [220, 0])]
     sched_conn = chain(['Every 10 min', 'Prepare', 'Load', 'Engine', 'Apply', 'Raise errors'])
     sched_conn['On n8n start'] = {'main': [[{'node': 'Prepare', 'type': 'main', 'index': 0}]]}
+    sched_conn['Run evening review now (temporary)'] = {'main': [[{'node': 'Mark manual', 'type': 'main', 'index': 0}]]}
+    sched_conn['Mark manual'] = {'main': [[{'node': 'Prepare', 'type': 'main', 'index': 0}]]}
     return {
         'SB · Error': {'nodes': err_nodes, 'connections': chain(['Error Trigger', 'Notify Telegram']), 'settings': {'executionOrder': 'v1', 'timezone': 'Europe/Paris'}},
         'SB · Main': {'nodes': main_nodes, 'connections': chain(['Telegram Trigger', 'Prepare', 'Load', 'Engine', 'Apply', 'Raise errors']), 'settings': settings},

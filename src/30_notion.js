@@ -19,7 +19,7 @@ function mdBlocks(md) {
   }
   return out.slice(0, 90);
 }
-const sourceLine = src => `Source : ${src.input_type || 'texte'} · ${src.message_date || ''} ${src.message_time || ''} · Second Brain Bot`;
+const sourceLine = src => STR.pSource(src.input_type, src.message_date, src.message_time);
 
 const rel = x => ({ relation: x ? [{ id: x.id }] : [] });
 const titleProp = s => ({ title: rtext(s) });
@@ -61,17 +61,17 @@ async function saveItem(ctx, L, batch, it) {
   if (it.type === 'finance') {
     await ensureCategory(ctx, L, d);
     const body = [];
-    if (d.lines.length) body.push(para('Articles'), ...d.lines.slice(0, 60).map(l => bullet(`${l.name} — ${eur(l.price)}`)));
-    if (d.merchant) body.push(para('Commerçant : ' + d.merchant));
-    if (d.card_last4) body.push(para('Carte •••• ' + d.card_last4));
+    if (d.lines.length) body.push(para(STR.pItems), ...d.lines.slice(0, 60).map(l => bullet(`${l.name} — ${eur(l.price)}`)));
+    if (d.merchant) body.push(para(STR.pMerchant + d.merchant));
+    if (d.card_last4) body.push(para(STR.pCard + d.card_last4));
     body.push(para(sourceLine(src), 'gray'));
     it.notion = await createPage(ctx, financeDS(d), financeProps(d), body);
   } else if (it.type === 'task') {
     it.notion = await createPage(ctx, SB.DS.todo, { ...taskProps(d), Status: { status: { name: 'Not started' } } }, [
-      para(`Priorité ${d.priority} : ${d.priority_reason}`), para(sourceLine(src), 'gray')]);
+      para(STR.pPriority(d.priority, d.priority_reason)), para(sourceLine(src), 'gray')]);
   } else if (it.type === 'note') {
     const body = mdBlocks(d.body);
-    if (d.raw) body.push({ object: 'block', type: 'toggle', toggle: { rich_text: rtext(`Texte brut (${src.input_type || 'texte'})`), children: String(d.raw).match(/[\s\S]{1,1900}/g).slice(0, 50).map(c => para(c)) } });
+    if (d.raw) body.push({ object: 'block', type: 'toggle', toggle: { rich_text: rtext(STR.pRaw(src.input_type)), children: String(d.raw).match(/[\s\S]{1,1900}/g).slice(0, 50).map(c => para(c)) } });
     body.push(para(sourceLine(src), 'gray'));
     it.notion = await createPage(ctx, SB.DS.notes, noteProps(d), body);
   } else if (it.type === 'braindump') {

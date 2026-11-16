@@ -96,7 +96,7 @@ async function chatTurn(ctx, L, text, st, phId) {
   const props = out.action !== 'end' ? [] : (out.proposals || []).map(p => ({ ...p, text: (p.text || '').replace(/^\s*[$!#?@]\s*/, '').trim() }))
     .filter(p => CHAT_TYPE_EMOJI[p.type] && p.text).slice(0, 3); // buttons only when closing: no noise mid-talk
   const kb = props.map((p, r) => [btn(ctx, clip(`${CHAT_TYPE_EMOJI[p.type]} ${p.text}`, 60), 'chatsave', { type: p.type, text: clip(p.text, 300), rows: [r] })]);
-  const html = esc(reply || '🤔') + (props.length ? '\n\n<i>Enregistrer ?</i>' : '');
+  const html = esc(reply || '🤔') + (props.length ? '\n\n' + STR.saveAsk : '');
   if (phId) await tgEdit(ctx, phId, html, kb); else await tgSend(ctx, html, kb);
   if (out.action !== 'end' && !wrap) {
     ctx.ops.push(chatStateOp({ turns: [...turns, { who: 'Bot', text: reply }].slice(-2 * CHAT_MAX_TURNS),
