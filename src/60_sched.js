@@ -131,6 +131,8 @@ async function schedEngine(ctx, manual = false) {
 // ===== Eval / test API =====
 async function evalEngine(ctx, body) {
   ctx.todayOverride = body.today || null;
+  if (body.model && !Object.hasOwn(SB.PRICES, body.model)) throw new Error('eval: unknown model');
+  ctx.evalModel = body.model || null;
   const L = await lists(ctx);
   const t0 = Date.now();
   let output;

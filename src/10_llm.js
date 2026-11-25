@@ -55,7 +55,7 @@ function costEur(model, tin, tout) {
 // One structured-output call. Falls back to the next model on overload/quota errors.
 async function llm(ctx, { kind, system, parts, schema, models = SB.MODELS.text, think = 'minimal', meta = {} }) {
   let lastErr;
-  for (const model of models) {
+  for (const model of ctx.evalModel ? [ctx.evalModel] : models) { // eval: one model, no fallback to another
     for (let a = 0; a < 2; a++) {
       const t0 = Date.now();
       const r = await http(ctx, {

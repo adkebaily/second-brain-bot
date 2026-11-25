@@ -6,3 +6,4 @@ tests/receipts/*
 !tests/receipts/.gitkeep
 __pycache__/
 backups/
+eval/results/
