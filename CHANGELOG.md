@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-25: improve phase 5, evaluation
+- Changed: `eval/dataset.jsonl` (150 labelled messages, 143 synthetic, 7 on the structure of a real one), `eval/run.py` / `make eval` (resumable, 13 calls/min per model), `evalEngine` takes one `model` with no fallback.
+- Result: routing 149/150 for both models, extraction micro-F1 0.995 for both; 1.05 vs 0.79 € per 1000 messages; p50 5.68 vs 2.66 s (`eval/REPORT.md`).
+- Verified: 560 calls through the live Test API, none failed; each answer came from the model asked; unknown model refused; scorer self-test.
+- Not done: no other model than the bot's text chain was run (the vision models' free quota serves live receipts). Raw answers are git-ignored.
+- Risk: ceiling effect and single author; see the report. The recommended model order is not applied.
+
 ## 2026-11-16: Habits check-in, English bot, evening-row fix
 
 Deployed with `python3 build.py --deploy`. Workflow IDs unchanged: SB · Error `23rXq37CG4i0HTy6`, SB · Main `Jj8NTVp3B3ls1aE6`, SB · Scheduler `iZjS8ZeJDcNb1p7f`, SB · Test API `zLg2LV0dPRezPigs`. Backups made before the change: `backups/20261116-104315/` (git-ignored).
