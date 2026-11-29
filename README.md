@@ -85,3 +85,5 @@ Change a prompt: edit `prompts/<type>.md`, run `python3 scripts/eval.py --stage 
 - Morning brief at 22:00 after a full day off still sends the morning brief (spec: send what was missed today), then the evening one.
 - Telegram files > 20 MB are refused (Bot API limit; the DMS worker's MTProto path isn't used here).
 - Brain-dump "captured yesterday/this week" comes from Notion block creation times, so it also counts items added by hand.
+
+Developed with AI assistance (Claude Code).
